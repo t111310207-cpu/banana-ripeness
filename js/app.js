@@ -169,7 +169,7 @@
     $('#region-list').innerHTML = '<div class="spinner"></div>';
     try {
       const r = await analyzeFile(file);
-      current = { ...r, labeled: {} };
+      current = { ...r, labeled: {}, forced: {} };
       if (!r.analysis.regions.length) {
         $('#detect-result').hidden = true;
         showErrorKey('detect.noBanana');
@@ -214,7 +214,7 @@
       const edge = (x > 0 && a.labels[i - 1] !== l) || (x < w - 1 && a.labels[i + 1] !== l) ||
                    a.labels[i - w] !== l || a.labels[i + w] !== l;
       if (edge) {
-        const col = hexToRgb(CLASS_INFO[current.results[reg.id].cls].color);
+        const col = hexToRgb(regionColor(reg));
         img.data.set([col[0], col[1], col[2], 255], o);
       } else if (a.spotMask[i]) {
         img.data.set([235, 40, 40, 120], o);
@@ -230,7 +230,7 @@
       const rad = Math.max(14, cv.width / 34);
       ctx.beginPath();
       ctx.arc(x, y, rad, 0, Math.PI * 2);
-      ctx.fillStyle = CLASS_INFO[current.results[reg.id].cls].color;
+      ctx.fillStyle = regionColor(reg);
       ctx.fill();
       ctx.lineWidth = 3; ctx.strokeStyle = '#fff'; ctx.stroke();
       ctx.fillStyle = '#fff';
@@ -238,6 +238,11 @@
       ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
       ctx.fillText(String(reg.id), x, y + 1);
     }
+  }
+  const REJECT_COLOR = '#8a8a8a';
+  function regionColor(reg) {
+    const res = current.results[reg.id];
+    return res.reject ? REJECT_COLOR : CLASS_INFO[res.cls].color;
   }
   function hexToRgb(h) { const n = parseInt(h.slice(1), 16); return [n >> 16, (n >> 8) & 255, n & 255]; }
 
@@ -248,17 +253,47 @@
     for (const reg of a.regions) {
       const res = classify(reg.features);
       res.cls = res[settings.model].cls;
+      res.check = F.bananaCheck(reg.shape);
+      res.reject = !res.check.ok && !current.forced[reg.id];
       current.results[reg.id] = res;
     }
     renderPhoto();
 
     const m = getModels();
-    $('#photo-meta').textContent = t('detect.regions', { n: a.regions.length });
+    const nOk = a.regions.filter((reg) => !current.results[reg.id].reject).length;
+    $('#photo-meta').textContent = nOk ? t('detect.regions', { n: nOk }) : t('detect.noneLike');
     $('#model-note').textContent = t('detect.modelNote', { model: mname(settings.model), source: sourceText(m.info) });
 
     const list = $('#region-list');
     list.innerHTML = '';
-    for (const reg of a.regions) list.appendChild(regionCard(reg, current.results[reg.id]));
+    for (const reg of a.regions) {
+      const res = current.results[reg.id];
+      list.appendChild(res.reject ? rejectCard(reg, res) : regionCard(reg, res));
+    }
+  }
+
+  // 形狀或顏色不像香蕉：不判定熟度，說明原因，並可「仍然判定」
+  function rejectCard(reg, res) {
+    const sh = reg.shape;
+    const card = el('div', { className: 'card result reject' });
+    card.innerHTML = `
+      <div class="result-head">
+        <div class="region-no">${reg.id}</div>
+        <div class="result-title">
+          <div class="cls">${t('detect.notBanana')}</div>
+          <div class="advice">${t(`detect.reason.${res.check.reason}`)}</div>
+        </div>
+      </div>
+      <div class="feat-grid">
+        <div class="feat"><div class="v">${sh.elongation.toFixed(2)}</div><div class="k">${t('shape.elongation')}</div></div>
+        <div class="feat"><div class="v">${sh.solidity.toFixed(2)}</div><div class="k">${t('shape.solidity')}</div></div>
+        <div class="feat"><div class="v">${pct(sh.colorFit)}</div><div class="k">${t('shape.colorFit')}</div></div>
+      </div>
+      <p class="small">${t('detect.rejectNote')}</p>`;
+    const b = el('button', { className: 'btn btn-secondary full', type: 'button' }, t('detect.forceClassify'));
+    b.addEventListener('click', () => { current.forced[reg.id] = true; renderDetect(); });
+    card.appendChild(b);
+    return card;
   }
 
   function regionCard(reg, res) {

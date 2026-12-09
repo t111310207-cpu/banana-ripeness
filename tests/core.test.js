@@ -88,4 +88,32 @@ console.log('PCA explained', pca.explained.map((v) => v.toFixed(3)));
     assert(p.every(Number.isFinite) && Math.abs(p.reduce((a, b) => a + b) - 1) < 1e-6, `${n}: ${p}`);
   }
 }
+// 形狀檢查：彎曲的香蕉通過；圓形、紅色、筆直長條、細長物體被擋下
+{
+  const W = 240, H = 180;
+  const paint = (inside, color) => {
+    const data = new Uint8ClampedArray(W * H * 4);
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      const i = 4 * (y * W + x), c = inside(x, y) ? color : [242, 240, 236];
+      data[i] = c[0]; data[i + 1] = c[1]; data[i + 2] = c[2]; data[i + 3] = 255;
+    }
+    return { data, width: W, height: H };
+  };
+  // 彎曲的香蕉：圓環的一段（內外半徑之間、上方 120°）
+  const arc = (x, y) => { const dx = x - 120, dy = y - 200, r = Math.hypot(dx, dy), a = Math.atan2(-dy, dx);
+    return r > 140 && r < 172 && a > Math.PI / 6 && a < Math.PI * 5 / 6; };
+  const check = (img) => { const r = F.analyze(img); assert.strictEqual(r.regions.length, 1); return F.bananaCheck(r.regions[0].shape); };
+  assert.deepStrictEqual(check(paint(arc, [235, 200, 50])), { ok: true, reason: null }, '彎曲的黃色香蕉應通過');
+  assert.deepStrictEqual(check(paint(arc, [80, 55, 30])), { ok: true, reason: null }, '彎曲的腐爛香蕉應通過');
+  const disc = (x, y) => Math.hypot(x - 120, y - 90) < 50;
+  assert.strictEqual(check(paint(disc, [238, 140, 30])).reason, 'round', '柳丁應判為圓形');
+  assert.strictEqual(check(paint(arc, [40, 80, 170])).reason, 'color', '藍色物體應判為顏色不符');
+  const bar = (x, y) => x > 30 && x < 210 && y > 75 && y < 110;
+  assert.strictEqual(check(paint(bar, [60, 110, 40])).reason, 'straight', '筆直長條應被擋下');
+  const pen = (x, y) => x > 10 && x < 230 && y > 88 && y < 94;
+  assert.strictEqual(check(paint(pen, [235, 190, 20])).reason, 'thin', '筆應判為太細長');
+  // 碰到邊緣（特寫）時不檢查形狀
+  const big = (x, y) => Math.hypot(x - 120, y - 90) < 120;
+  assert.strictEqual(check(paint(big, [235, 200, 50])).ok, true, '碰到邊緣的區域只檢查顏色');
+}
 console.log('全部測試通過');

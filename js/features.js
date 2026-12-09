@@ -33,6 +33,17 @@
     minRegionFrac: 0.004,   // 區域面積至少佔整張圖 0.4%
     minRegionRel: 0.15,     // 且至少為最大區域的 15%
     maxRegions: 6,
+    // --- 是否像香蕉（形狀 + 顏色） ---
+    shapeHueMin: 10,        // 香蕉色相範圍（褐～黃～綠）
+    shapeHueMax: 110,
+    shapeMinS: 0.15,        // 色相範圍內且飽和度 > 此值才算
+    shapeDarkV: 0.35,       // 很暗的像素（腐爛黑褐）不論色相都算
+    minColorFit: 0.6,       // 符合顏色的像素比例至少要這麼多
+    roundElongation: 1.8,   // 長寬比 < 此值且
+    roundSolidity: 0.95,    //   實心度 > 此值 → 圓而實心，不像香蕉（柳丁、檸檬、人臉）
+    straightElongation: 2.5, // 長寬比 > 此值且
+    straightSolidity: 0.98, //   實心度 > 此值 → 筆直的長條（小黃瓜、棒子）；公開資料 621 根完整香蕉中 0 根
+    maxElongation: 12,      // 長寬比 > 此值 → 太細長
   };
 
   function rgbToHsv(r, g, b) {
@@ -145,6 +156,69 @@
     return brownish && (v < CONFIG.spotV || (v < CONFIG.spotBrownV && s > CONFIG.spotBrownS));
   }
 
+  // 香蕉可能出現的顏色（白平衡後）：綠～黃～褐的色相，或很暗（腐爛的黑褐色）
+  function isBananaColor(h, s, v) {
+    if (v < CONFIG.shapeDarkV) return true;
+    return s > CONFIG.shapeMinS && h >= CONFIG.shapeHueMin && h <= CONFIG.shapeHueMax;
+  }
+
+  // 凸包面積（Andrew monotone chain；點取每一列最左、最右的像素）
+  function hullArea(pts) {
+    if (pts.length < 3) return 0;
+    pts.sort((p, q) => p[0] - q[0] || p[1] - q[1]);
+    const cross = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+    const lower = [], upper = [];
+    for (const p of pts) { while (lower.length >= 2 && cross(lower[lower.length - 2], lower[lower.length - 1], p) <= 0) lower.pop(); lower.push(p); }
+    for (let i = pts.length - 1; i >= 0; i--) { const p = pts[i]; while (upper.length >= 2 && cross(upper[upper.length - 2], upper[upper.length - 1], p) <= 0) upper.pop(); upper.push(p); }
+    const hull = lower.slice(0, -1).concat(upper.slice(0, -1));
+    let A = 0;
+    for (let i = 0; i < hull.length; i++) { const p = hull[i], q = hull[(i + 1) % hull.length]; A += p[0] * q[1] - q[0] * p[1]; }
+    return Math.abs(A) / 2;
+  }
+
+  /**
+   * 形狀與顏色描述子，用來判斷「這個區域像不像香蕉」：
+   *  elongation 長寬比 = sqrt(λ1/λ2)（像素座標共變異數的特徵值）
+   *  solidity   實心度 = 面積 / 凸包面積（彎曲的香蕉、張開的一串會小於 1）
+   *  colorFit   顏色符合比例（綠、黃、褐或很暗的像素比例）
+   */
+  function shapeOf(a, w, h) {
+    const n = a.n, mx = a.sx / n, my = a.sy / n;
+    const cxx = a.sxx / n - mx * mx, cyy = a.syy / n - my * my, cxy = a.sxy / n - mx * my;
+    const tr = cxx + cyy, det = cxx * cyy - cxy * cxy;
+    const disc = Math.sqrt(Math.max(0, tr * tr / 4 - det));
+    const l1 = tr / 2 + disc, l2 = Math.max(1e-6, tr / 2 - disc);
+    const pts = [];
+    // 像素格的四個角都納入，避免細長區域的凸包面積被低估
+    for (const [y, x0] of a.rowMin) { const x1 = a.rowMax.get(y); pts.push([x0, y], [x0, y + 1], [x1 + 1, y], [x1 + 1, y + 1]); }
+    const hull = hullArea(pts);
+    return {
+      elongation: Math.sqrt(l1 / l2),
+      solidity: hull > 0 ? Math.min(1, n / hull) : 1,
+      colorFit: a.color / n,
+      // 碰到幾個影像邊緣：香蕉被裁切時，看到的形狀不完整
+      edges: (a.x0 <= 3) + (a.y0 <= 3) + (a.x1 >= w - 4) + (a.y1 >= h - 4),   // 形態學會讓邊緣內縮幾 px
+    };
+  }
+
+  /**
+   * 判斷區域是否像香蕉。回傳 { ok, reason }，reason：'color' | 'round' | 'thin' | 'straight'
+   *  - 顏色：符合香蕉顏色的像素太少（例如紅蘋果、藍色杯子）
+   *  - 圓而實心：長寬比小又幾乎沒有凹陷（例如柳丁、檸檬、卡片）
+   *  - 太細長：遠比香蕉細長（例如筆、筷子）
+   *  - 筆直實心：長條但完全沒有彎曲（例如小黃瓜）
+   *  區域碰到影像邊緣（被裁切、特寫）時形狀不完整，只檢查顏色。
+   */
+  function bananaCheck(shape) {
+    if (!shape) return { ok: true, reason: null };
+    if (shape.colorFit < CONFIG.minColorFit) return { ok: false, reason: 'color' };
+    if (shape.edges > 0) return { ok: true, reason: null };
+    if (shape.elongation > CONFIG.maxElongation) return { ok: false, reason: 'thin' };
+    if (shape.elongation < CONFIG.roundElongation && shape.solidity > CONFIG.roundSolidity) return { ok: false, reason: 'round' };
+    if (shape.elongation > CONFIG.straightElongation && shape.solidity > CONFIG.straightSolidity) return { ok: false, reason: 'straight' };
+    return { ok: true, reason: null };
+  }
+
   /**
    * 分析一張 ImageData。
    * 回傳 { width, height, labels, spotMask, background, regions:[{ id, label, area,
@@ -209,6 +283,7 @@
     // 6) 每個區域的特徵
     const idx = new Map(keep.map((l, k) => [l, k]));
     const acc = keep.map(() => ({ cos: 0, sin: 0, s: 0, v: 0, spot: 0, n: 0, sx: 0, sy: 0,
+      sxx: 0, syy: 0, sxy: 0, color: 0, rowMin: new Map(), rowMax: new Map(),
       hist: new Array(16).fill(0), x0: w, y0: h, x1: 0, y1: 0 }));
     const spotMask = new Uint8Array(n);
     for (let i = 0; i < n; i++) {
@@ -222,6 +297,10 @@
       if (isSpot(H[i], S[i], V[i])) { a.spot++; spotMask[i] = 1; }
       const x = i % w, y = (i - x) / w;
       a.sx += x; a.sy += y;
+      a.sxx += x * x; a.syy += y * y; a.sxy += x * y;
+      if (isBananaColor(H[i], S[i], V[i])) a.color++;
+      if (!a.rowMin.has(y) || x < a.rowMin.get(y)) a.rowMin.set(y, x);
+      if (!a.rowMax.has(y) || x > a.rowMax.get(y)) a.rowMax.set(y, x);
       if (x < a.x0) a.x0 = x; if (x > a.x1) a.x1 = x;
       if (y < a.y0) a.y0 = y; if (y > a.y1) a.y1 = y;
     }
@@ -240,13 +319,14 @@
         bbox: { x0: a.x0, y0: a.y0, x1: a.x1, y1: a.y1 },
         cx: a.sx / a.n,
         cy: a.sy / a.n,
+        shape: shapeOf(a, w, h),
       };
     });
 
     return { width: w, height: h, labels, spotMask, background: bg, regions };
   }
 
-  const api = { CONFIG, rgbToHsv, analyze };
+  const api = { CONFIG, rgbToHsv, analyze, bananaCheck };
   global.BananaFeatures = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);
