@@ -4,13 +4,16 @@
   const F = window.BananaFeatures;
   const ML = window.BananaML;
 
+  const { t } = window.I18N;
   const CLASS_INFO = {
-    unripe:   { zh: '未熟', en: 'Unripe',   color: '#6f9e33', advice: '果皮偏綠，建議常溫放 2–4 天再吃。' },
-    ripe:     { zh: '成熟', en: 'Ripe',     color: '#e9b90f', advice: '黃色果皮，現在正好吃！' },
-    overripe: { zh: '過熟', en: 'Overripe', color: '#c07f24', advice: '黃中帶褐斑，香甜軟熟，適合做香蕉蛋糕或果昔。' },
-    rotten:   { zh: '腐爛', en: 'Rotten',   color: '#4a3426', advice: '大部分褐/黑色，若有異味或出水請勿食用。' },
+    unripe:   { color: '#6f9e33' },
+    ripe:     { color: '#e9b90f' },
+    overripe: { color: '#c07f24' },
+    rotten:   { color: '#4a3426' },
   };
-  const MODEL_NAMES = { bayes: 'Gaussian Bayes', knn: 'k-NN (k=5)', tree: '決策樹' };
+  const cname = (k) => t(`cls.${k}`);
+  const mname = (k) => t(`model.${k}`);
+  const fname = (j) => t(`feat.${j}`);
   const STORE_KEY = 'banana-ripeness-samples-v1';
   const SETTINGS_KEY = 'banana-ripeness-settings-v1';
   const DISPLAY_MAX = 960;
@@ -45,7 +48,7 @@
   }
   function saveSamples() {
     try { localStorage.setItem(STORE_KEY, JSON.stringify(samples)); }
-    catch (e) { toast('儲存空間不足，請先匯出備份後刪除部分資料'); }
+    catch (e) { toast(t('data.storageFull')); }
     models = null;
   }
   function saveSettings() { localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); }
@@ -60,7 +63,8 @@
 
   // ---------------- 訓練集 ----------------
   function mineAsTraining() {
-    return samples.map((s) => ({ f: s.f, y: ML.CLASSES.indexOf(s.label), group: s.date, id: s.id }));
+    // 公開資料彼此獨立，每張自成一組；自拍照片以拍攝日分組（同一天放同一個 fold）
+    return samples.map((s) => ({ f: s.f, y: ML.CLASSES.indexOf(s.label), group: s.source === 'public' ? s.id : s.date, id: s.id, public: s.source === 'public' }));
   }
   function minePerClass() {
     const c = Object.fromEntries(ML.CLASSES.map((k) => [k, 0]));
@@ -88,13 +92,16 @@
       bayes: ML.makeModel('bayes').fit(X, y),
       knn: ML.makeModel('knn').fit(X, y),
       tree: ML.makeModel('tree').fit(X, y),
-      info: { n: data.length, src, fallback, nMine: data.filter((s) => !s.builtin).length },
+      info: { n: data.length, src, fallback, nMine: data.filter((s) => !s.builtin && !s.public).length, nPublic: data.filter((s) => s.public).length },
     };
     return models;
   }
   function sourceText(info) {
-    const label = { mixed: '內建預設 + 我的資料', mine: '只用我的資料', builtin: '只用內建預設' }[info.src];
-    return `${label}（共 ${info.n} 筆，其中自拍 ${info.nMine} 筆）${info.fallback ? '・自拍資料不足，已加入內建資料' : ''}`;
+    return t('source.summary', {
+      label: t(`source.${info.src}`), n: info.n, own: info.nMine,
+      pub: info.nPublic ? t('source.public', { n: info.nPublic }) : '',
+      fallback: info.fallback ? t('source.fallback') : '',
+    });
   }
 
   // ---------------- 影像載入 ----------------
@@ -103,7 +110,7 @@
       const url = URL.createObjectURL(file);
       const img = new Image();
       img.onload = () => { URL.revokeObjectURL(url); resolve(img); };
-      img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('無法讀取這個圖片格式')); };
+      img.onerror = () => { URL.revokeObjectURL(url); reject(new Error(t('detect.badImage'))); };
       img.src = url;
     });
   }
@@ -157,6 +164,7 @@
     if (!file) return;
     $('#detect-empty').hidden = true;
     $('#detect-error').hidden = true;
+    errorKey = null;
     $('#detect-result').hidden = false;
     $('#region-list').innerHTML = '<div class="spinner"></div>';
     try {
@@ -164,7 +172,7 @@
       current = { ...r, labeled: {} };
       if (!r.analysis.regions.length) {
         $('#detect-result').hidden = true;
-        showError('照片中找不到香蕉。請改用白色或素色背景，並讓香蕉完整入鏡、不要碰到照片邊緣。');
+        showErrorKey('detect.noBanana');
         return;
       }
       renderDetect();
@@ -173,11 +181,13 @@
       showError(e.message || String(e));
     }
   }
+  let errorKey = null;
   function showError(msg) {
     const box = $('#detect-error');
     box.textContent = msg;
     box.hidden = false;
   }
+  function showErrorKey(key) { errorKey = key; showError(t(key)); }
 
   function renderPhoto() {
     if (!current) return;
@@ -243,8 +253,8 @@
     renderPhoto();
 
     const m = getModels();
-    $('#photo-meta').textContent = `偵測到 ${a.regions.length} 個香蕉區域`;
-    $('#model-note').textContent = `${MODEL_NAMES[settings.model]}・訓練資料：${sourceText(m.info)}`;
+    $('#photo-meta').textContent = t('detect.regions', { n: a.regions.length });
+    $('#model-note').textContent = t('detect.modelNote', { model: mname(settings.model), source: sourceText(m.info) });
 
     const list = $('#region-list');
     list.innerHTML = '';
@@ -260,51 +270,51 @@
 
     const bars = ML.CLASSES.map((k, i) => `
       <div class="bar" style="--c:${CLASS_INFO[k].color}">
-        <span>${CLASS_INFO[k].zh}</span>
+        <span>${cname(k)}</span>
         <div class="track"><div class="fill" style="width:${(main.probs[i] * 100).toFixed(1)}%"></div></div>
         <span class="pct">${pct(main.probs[i])}</span>
       </div>`).join('');
 
     const compare = ['bayes', 'knn', 'tree'].map((k) =>
-      `<span class="pill" style="--c:${CLASS_INFO[res[k].cls].color}">${MODEL_NAMES[k]}：<b>${CLASS_INFO[res[k].cls].zh}</b></span>`).join('');
+      `<span class="pill" style="--c:${CLASS_INFO[res[k].cls].color}">${mname(k)}: <b>${cname(res[k].cls)}</b></span>`).join('');
 
     const hist = reg.hist16.map((p, i) =>
       `<span title="${(i * 22.5).toFixed(0)}°–${((i + 1) * 22.5).toFixed(0)}°" style="height:${Math.max(2, p * 100)}%;background:hsl(${i * 22.5 + 11} 70% 50%)"></span>`).join('');
 
     const path = res.treePath.map((p) =>
-      `<li>${ML.FEATURE_NAMES[p.feature]} ${p.left ? '≤' : '>'} ${fmtFeature(p.feature, p.thr)}（本照片 ${fmtFeature(p.feature, reg.features[p.feature])}）</li>`).join('');
+      `<li>${fname(p.feature)} ${p.left ? '≤' : '>'} ${fmtFeature(p.feature, p.thr)} (${t('detect.thisPhoto', { v: fmtFeature(p.feature, reg.features[p.feature]) })})</li>`).join('');
 
     card.innerHTML = `
       <div class="result-head">
         <div class="region-no">${reg.id}</div>
         <div class="result-title">
-          <div class="cls">${info.zh}<span class="en">${info.en}</span></div>
-          <div class="advice">${info.advice}</div>
+          <div class="cls">${cname(main.cls)}${I18N.lang === 'zh' ? `<span class="en">${I18N.STRINGS.en[`cls.${main.cls}`]}</span>` : ''}</div>
+          <div class="advice">${t(`advice.${main.cls}`)}</div>
         </div>
-        <div class="conf">${pct(conf)}<small>${settings.model === 'knn' ? '鄰居得票' : settings.model === 'tree' ? '葉節點比例' : '後驗機率'}</small></div>
+        <div class="conf">${pct(conf)}<small>${t(`detect.conf.${settings.model}`)}</small></div>
       </div>
       <div class="bars">${bars}</div>
       <div class="compare">${compare}</div>
       <div class="feat-grid">
-        <div class="feat"><div class="v">${h.toFixed(1)}°</div><div class="k">平均色相 H</div></div>
-        <div class="feat"><div class="v">${s.toFixed(2)}</div><div class="k">平均飽和度 S</div></div>
-        <div class="feat"><div class="v">${v.toFixed(2)}</div><div class="k">平均明度 V</div></div>
-        <div class="feat"><div class="v">${pct(spot)}</div><div class="k">褐斑比例</div></div>
+        <div class="feat"><div class="v">${h.toFixed(1)}°</div><div class="k">${fname(0)}</div></div>
+        <div class="feat"><div class="v">${s.toFixed(2)}</div><div class="k">${fname(1)}</div></div>
+        <div class="feat"><div class="v">${v.toFixed(2)}</div><div class="k">${fname(2)}</div></div>
+        <div class="feat"><div class="v">${pct(spot)}</div><div class="k">${fname(3)}</div></div>
       </div>
       <details class="why">
-        <summary>色相直方圖與決策樹路徑</summary>
+        <summary>${t('detect.why')}</summary>
         <div class="hue-hist">${hist}</div>
-        <div class="small">16 bins，0°–360°（綠 ≈ 70–100°、黃 ≈ 45–60°、褐 ≈ 20–40°）</div>
-        <ul>${path || '<li>決策樹只有一個節點</li>'}</ul>
+        <div class="small">${t('detect.histNote')}</div>
+        <ul>${path || `<li>${t('detect.singleNode')}</li>`}</ul>
       </details>
       <div class="label-row">
-        <p>結果正確嗎？選擇正確的類別，加入訓練資料：</p>
+        <p>${t('detect.labelPrompt')}</p>
         <div class="chips"></div>
       </div>`;
 
     const chips = card.querySelector('.chips');
     for (const k of ML.CLASSES) {
-      const b = el('button', { className: 'chip', style: `--c:${CLASS_INFO[k].color}`, type: 'button' }, CLASS_INFO[k].zh);
+      const b = el('button', { className: 'chip', style: `--c:${CLASS_INFO[k].color}`, type: 'button' }, cname(k));
       if (current.labeled[reg.id] === k) b.classList.add('on');
       if (current.labeled[reg.id]) b.classList.add('done');
       b.addEventListener('click', () => {
@@ -312,7 +322,7 @@
         current.labeled[reg.id] = k;
         chips.querySelectorAll('.chip').forEach((c) => c.classList.add('done'));
         b.classList.add('on');
-        toast(`已加入「${CLASS_INFO[k].zh}」・共 ${samples.length} 筆自拍資料`);
+        toast(t('detect.added', { cls: cname(k), n: samples.length }));
       });
       chips.appendChild(b);
     }
@@ -342,13 +352,13 @@
     const max = Math.max(30, ...Object.values(counts));
     $('#class-counts').innerHTML = ML.CLASSES.map((k) => `
       <div class="count-row" style="--c:${CLASS_INFO[k].color}">
-        <span>${CLASS_INFO[k].zh}</span>
+        <span>${cname(k)}</span>
         <div class="track"><div class="fill" style="width:${(counts[k] / max) * 100}%"></div><div class="goal" style="left:${(20 / max) * 100}%"></div></div>
-        <span class="n">${counts[k]} 筆</span>
+        <span class="n">${t('data.count', { n: counts[k] })}</span>
       </div>`).join('');
 
     $('#source-select').value = settings.source;
-    $('#source-note').textContent = `目前：${sourceText(getModels().info)}`;
+    $('#source-note').textContent = t('source.current', { text: sourceText(getModels().info) });
 
     const filter = $('#filter-class').value;
     const grid = $('#sample-grid');
@@ -356,14 +366,14 @@
     const shown = samples.filter((s) => filter === 'all' || s.label === filter).slice().reverse();
     for (const s of shown) {
       const info = CLASS_INFO[s.label];
-      const d = el('div', { className: 'sample', style: `--c:${info.color}`, title: s.f.map((v, j) => `${ML.FEATURE_NAMES[j]} ${fmtFeature(j, v)}`).join('\n') });
-      d.innerHTML = `<img src="${s.thumb}" alt="${info.zh}"><span class="tag">${info.zh}</span><span class="date">${s.date.slice(5)}</span>`;
-      const del = el('button', { className: 'del', type: 'button', ariaLabel: '刪除' }, '×');
+      const d = el('div', { className: 'sample', style: `--c:${info.color}`, title: s.f.map((v, j) => `${fname(j)} ${fmtFeature(j, v)}`).join('\n') });
+      d.innerHTML = `<img src="${s.thumb}" alt="${cname(s.label)}"><span class="tag">${cname(s.label)}</span><span class="date">${s.source === 'public' ? t('data.publicTag') : s.date.slice(5)}</span>`;
+      const del = el('button', { className: 'del', type: 'button', ariaLabel: t('data.delete') }, '×');
       del.addEventListener('click', () => {
         samples = samples.filter((t) => t.id !== s.id);
         saveSamples();
         renderData();
-        toast('已刪除一筆資料');
+        toast(t('data.deleted'));
       });
       d.appendChild(del);
       grid.appendChild(d);
@@ -375,7 +385,7 @@
     const status = $('#batch-status');
     let added = 0, skipped = 0;
     for (let i = 0; i < files.length; i++) {
-      status.textContent = `處理中 ${i + 1} / ${files.length}…`;
+      status.textContent = t('data.batchProgress', { i: i + 1, n: files.length });
       try {
         const r = await analyzeFile(files[i]);
         if (!r.analysis.regions.length) { skipped++; continue; }
@@ -393,7 +403,7 @@
     }
     saveSamples();
     renderData();
-    status.textContent = `已加入 ${added} 筆「${CLASS_INFO[batchClass].zh}」${skipped ? `，${skipped} 張找不到香蕉已略過` : ''}`;
+    status.textContent = t('data.batchDone', { n: added, cls: cname(batchClass) }) + (skipped ? t('data.batchSkipped', { n: skipped }) : '');
   }
   // 批次匯入時用檔案修改日期當拍攝日（同一天的照片在交叉驗證時放同一個 fold）
   function dateOf(file) {
@@ -406,7 +416,7 @@
   let lastEval = null;
   function runEval() {
     const { data, src } = trainingSet();
-    if (data.length < 5) { toast('至少需要 5 筆資料才能評估'); return; }
+    if (data.length < 5) { toast(t('eval.needMore')); return; }
     const rows = {};
     for (const k of ['bayes', 'knn', 'tree']) {
       rows[k] = {
@@ -417,20 +427,20 @@
     lastEval = rows;
     const best = Math.max(...Object.values(rows).map((r) => r.full.acc));
     $('#acc-body').innerHTML = Object.entries(rows).map(([k, r]) => `
-      <tr><td>${MODEL_NAMES[k]}</td><td>${pct(r.color.acc)}</td><td class="${r.full.acc === best ? 'best' : ''}">${pct(r.full.acc)}</td></tr>`).join('');
+      <tr><td>${mname(k)}</td><td>${pct(r.color.acc)}</td><td class="${r.full.acc === best ? 'best' : ''}">${pct(r.full.acc)}</td></tr>`).join('');
     const any = rows.bayes.full;
-    $('#eval-meta').textContent = `資料：${sourceText({ ...getModels().info, src })}・${any.k}-fold・${any.mode === 'group' ? '依拍攝日分組' : '分層抽樣'}`;
+    $('#eval-meta').textContent = t('eval.meta', { source: sourceText({ ...getModels().info, src }), k: any.k, mode: t(any.mode === 'group' ? 'eval.modeGroup' : 'eval.modeStrat') });
     $('#eval-out').hidden = false;
     renderCM();
   }
   function renderCM() {
     if (!lastEval) return;
     const { cm } = lastEval[$('#cm-model').value].full;
-    let html = '<table class="cm"><tr><th></th><th colspan="4" class="axis">預測 →</th></tr><tr><th class="axis">實際 ↓</th>';
-    html += ML.CLASSES.map((k) => `<th>${CLASS_INFO[k].zh}</th>`).join('') + '</tr>';
+    let html = `<table class="cm"><tr><th></th><th colspan="4" class="axis">${t('eval.predicted')}</th></tr><tr><th class="axis">${t('eval.actual')}</th>`;
+    html += ML.CLASSES.map((k) => `<th>${cname(k)}</th>`).join('') + '</tr>';
     cm.forEach((row, i) => {
       const tot = row.reduce((a, b) => a + b, 0) || 1;
-      html += `<tr><th>${CLASS_INFO[ML.CLASSES[i]].zh}</th>`;
+      html += `<tr><th>${cname(ML.CLASSES[i])}</th>`;
       html += row.map((v, j) => {
         const a = v / tot;
         const bg = i === j ? `rgba(111,158,51,${0.12 + a * 0.75})` : v ? `rgba(194,65,45,${0.1 + a * 0.7})` : '#f7f3e8';
@@ -474,8 +484,8 @@
       ctx.strokeStyle = '#c2412d'; ctx.lineWidth = 3;
       ctx.beginPath(); ctx.moveTo(x - 8, y - 8); ctx.lineTo(x + 8, y + 8); ctx.moveTo(x + 8, y - 8); ctx.lineTo(x - 8, y + 8); ctx.stroke();
     }
-    $('#pca-legend').innerHTML = ML.CLASSES.map((k) => `<span><i style="--c:${CLASS_INFO[k].color}"></i>${CLASS_INFO[k].zh}</span>`).join('') +
-      '<span><i class="ring" style="--c:#7d735f"></i>內建預設</span>' + (current ? '<span style="color:#c2412d">✕ 目前照片</span>' : '');
+    $('#pca-legend').innerHTML = ML.CLASSES.map((k) => `<span><i style="--c:${CLASS_INFO[k].color}"></i>${cname(k)}</span>`).join('') +
+      `<span><i class="ring" style="--c:#7d735f"></i>${t('eval.builtin')}</span>` + (current ? `<span style="color:#c2412d">${t('eval.currentPhoto')}</span>` : '');
   }
 
   function renderTree() {
@@ -484,13 +494,13 @@
     const walk = (node, indent) => {
       if (!node.left) {
         const k = ML.argmax(node.probs);
-        lines.push(`${indent}→ ${CLASS_INFO[ML.CLASSES[k]].zh}（${node.n} 筆，${pct(node.probs[k])}）`);
+        lines.push(indent + t('eval.treeLeaf', { cls: cname(ML.CLASSES[k]), n: node.n, p: pct(node.probs[k]) }));
         return;
       }
-      const name = ML.FEATURE_NAMES[node.feature], thr = fmtFeature(node.feature, node.thr);
-      lines.push(`${indent}若 ${name} ≤ ${thr}：`);
+      const name = fname(node.feature), thr = fmtFeature(node.feature, node.thr);
+      lines.push(indent + t('eval.treeIf', { name, thr }));
       walk(node.left, indent + '   ');
-      lines.push(`${indent}否則（${name} > ${thr}）：`);
+      lines.push(indent + t('eval.treeElse', { name, thr }));
       walk(node.right, indent + '   ');
     };
     walk(tree.root, '');
@@ -499,11 +509,11 @@
 
   function renderBayesParams() {
     const sum = getModels().bayes.summary();
-    let html = '<table class="param-table"><tr><th>類別 (n)</th>' + ML.FEATURE_NAMES.map((n) => `<th>${n}</th>`).join('') + '</tr>';
+    let html = `<table class="param-table"><tr><th>${t('eval.classN')}</th>` + [0, 1, 2, 3].map((j) => `<th>${fname(j)}</th>`).join('') + '</tr>';
     sum.forEach((p, c) => {
       const info = CLASS_INFO[ML.CLASSES[c]];
-      if (!p) { html += `<tr><td style="color:${info.color}">${info.zh} (0)</td><td colspan="4">無資料</td></tr>`; return; }
-      html += `<tr><td style="color:${info.color};font-weight:700">${info.zh} (${p.n})</td>` +
+      if (!p) { html += `<tr><td style="color:${info.color}">${cname(ML.CLASSES[c])} (0)</td><td colspan="4">${t('eval.noData')}</td></tr>`; return; }
+      html += `<tr><td style="color:${info.color};font-weight:700">${cname(ML.CLASSES[c])} (${p.n})</td>` +
         p.mean.map((m, j) => `<td>${fmtFeature(j, m)}<br><span class="muted">± ${fmtFeature(j, p.std[j])}</span></td>`).join('') + '</tr>';
     });
     $('#bayes-params').innerHTML = html + '</table>';
@@ -547,14 +557,14 @@
 
     const bc = $('#batch-class');
     for (const k of ML.CLASSES) {
-      const b = el('button', { className: 'chip' + (k === batchClass ? ' on' : ''), type: 'button', style: `--c:${CLASS_INFO[k].color}` }, CLASS_INFO[k].zh);
+      const b = el('button', { className: 'chip' + (k === batchClass ? ' on' : ''), type: 'button', style: `--c:${CLASS_INFO[k].color}`, 'data-i18n': `cls.${k}` }, cname(k));
       b.addEventListener('click', () => { batchClass = k; bc.querySelectorAll('.chip').forEach((c) => c.classList.toggle('on', c === b)); });
       bc.appendChild(b);
     }
     $('#input-batch').addEventListener('change', (e) => { handleBatch([...e.target.files]); e.target.value = ''; });
 
     const fc = $('#filter-class');
-    for (const k of ML.CLASSES) fc.appendChild(el('option', { value: k, textContent: CLASS_INFO[k].zh }));
+    for (const k of ML.CLASSES) fc.appendChild(el('option', { value: k, textContent: cname(k), 'data-i18n': `cls.${k}` }));
     fc.addEventListener('change', renderData);
 
     $('#btn-export').addEventListener('click', () => {
@@ -571,25 +581,39 @@
         const list = Array.isArray(obj) ? obj : obj.samples;
         const valid = (list || []).filter((s) => s && ML.CLASSES.includes(s.label) && Array.isArray(s.f) && s.f.length === 4 && s.f.every(Number.isFinite));
         const have = new Set(samples.map((s) => s.id));
-        const fresh = valid.filter((s) => !have.has(s.id)).map((s) => ({ id: s.id || `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`, label: s.label, f: s.f, date: s.date || today(), thumb: s.thumb || '' }));
+        const fresh = valid.filter((s) => !have.has(s.id)).map((s) => ({ id: s.id || `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`, label: s.label, f: s.f, date: s.date || today(), thumb: s.thumb || '', ...(s.source ? { source: s.source } : {}), ...(s.origin ? { origin: s.origin } : {}) }));
         samples = samples.concat(fresh);
         saveSamples(); renderData();
-        toast(`匯入 ${fresh.length} 筆資料`);
-      } catch { toast('無法讀取這個 JSON 檔'); }
+        toast(t('data.imported', { n: fresh.length }));
+      } catch { toast(t('data.importFail')); }
     });
     $('#btn-clear').addEventListener('click', () => {
       if (!samples.length) return;
-      if (!confirm(`確定要刪除全部 ${samples.length} 筆自拍資料嗎？建議先匯出備份。`)) return;
-      samples = []; saveSamples(); renderData(); toast('已清除');
+      if (!confirm(t('data.clearConfirm', { n: samples.length }))) return;
+      samples = []; saveSamples(); renderData(); toast(t('data.cleared'));
     });
 
     $('#btn-eval').addEventListener('click', () => {
-      $('#btn-eval').textContent = '計算中…';
-      setTimeout(() => { runEval(); renderEvalView(); $('#btn-eval').textContent = '重新評估'; }, 30);
+      $('#btn-eval').textContent = t('eval.running');
+      setTimeout(() => { runEval(); renderEvalView(); $('#btn-eval').textContent = t('eval.rerun'); }, 30);
     });
     $('#cm-model').addEventListener('change', renderCM);
   }
 
+  function rerenderAll() {
+    I18N.apply();
+    renderData();
+    if (current && current.results) renderDetect();
+    if (errorKey && !$('#detect-error').hidden) showError(t(errorKey));
+    if (lastEval) { runEval(); $('#btn-eval').textContent = t('eval.rerun'); }
+    if ($('#view-eval').classList.contains('active')) renderEvalView();
+  }
+  $('#btn-lang').addEventListener('click', () => {
+    I18N.setLang(I18N.lang === 'zh' ? 'en' : 'zh');
+    rerenderAll();
+  });
+
+  I18N.apply();
   bind();
   renderData();
 

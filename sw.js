@@ -1,8 +1,8 @@
 // 離線快取：第一次開啟後，沒有網路也能辨識
-const CACHE = 'banana-ripeness-v2';
+const CACHE = 'banana-ripeness-v3';
 const FILES = [
   './', './index.html', './manifest.json', './css/style.css',
-  './js/features.js', './js/classifiers.js', './js/app.js',
+  './js/i18n.js', './js/features.js', './js/classifiers.js', './js/app.js',
   './icons/icon.svg', './icons/icon-192.png', './icons/icon-512.png',
 ];
 self.addEventListener('install', (e) => {

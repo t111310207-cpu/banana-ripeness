@@ -42,3 +42,13 @@
 | `sw.js`, `manifest.json`, `icons/` | PWA 安裝與離線快取 |
 | `tests/core.test.js` | `node tests/core.test.js`：用合成影像測試特徵與分類器 |
 | `tests/samples/` | 測試用的合成香蕉照片（非真實照片） |
+
+## 公開資料（選用）
+
+`PR Final/datasets/public-samples.json`（不在這個 repo 內）是從公開資料集挑選並算好特徵的 127 筆樣本，可在「訓練資料 → 匯入 JSON」載入。
+匯入的樣本縮圖右下角標示「公開」，交叉驗證時每張各自成一組，不跟自拍照片的拍攝日分組混在一起。
+
+- 來源：[Banana Ripeness Classification](https://universe.roboflow.com/raresflow/banana-ripeness-classification-jbb6f) by RaresFlow, Roboflow Universe，授權 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)
+- 類別對應：freshunripe+unripe → 未熟、freshripe+ripe → 成熟、overripe → 過熟、rotten → 腐爛
+- 依提案定義人工篩選：去除香蕉不完整、深色背景的照片；「過熟」只留黃色帶褐斑的；「腐爛」只留大部分褐／黑的（排除局部傷口）
+- 產生方式見 `PR Final/data-tools/`（`prepare_public.py`、`extract_features.js`）
