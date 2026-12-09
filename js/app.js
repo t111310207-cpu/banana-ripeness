@@ -18,6 +18,7 @@
   const SETTINGS_KEY = 'banana-ripeness-settings-v1';
   const DISPLAY_MAX = 960;
   const BUILTIN = ML.builtinSamples();
+  const APP_VERSION = 'v8';   // 與 sw.js 的快取版本一致，顯示在辨識結果下方，方便確認手機已更新
 
   const $ = (s) => document.querySelector(s);
   const el = (tag, attrs = {}, html = '') => {
@@ -262,7 +263,7 @@
     const m = getModels();
     const nOk = a.regions.filter((reg) => !current.results[reg.id].reject).length;
     $('#photo-meta').textContent = nOk ? t('detect.regions', { n: nOk }) : t('detect.noneLike');
-    $('#model-note').textContent = t('detect.modelNote', { model: mname(settings.model), source: sourceText(m.info) });
+    $('#model-note').textContent = t('detect.modelNote', { model: mname(settings.model), source: sourceText(m.info) }) + ` · ${APP_VERSION}`;
 
     const list = $('#region-list');
     list.innerHTML = '';

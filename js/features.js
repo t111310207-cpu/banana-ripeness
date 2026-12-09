@@ -233,14 +233,15 @@
    *  只碰到一個邊緣時形狀可能不完整，略過 round / straight 兩項。
    */
   function bananaCheck(region, background, priors) {
-    const shape = region && region.shape;
+    // 也接受直接傳入 shape（舊的呼叫方式），避免新舊檔案混用時檢查失效
+    const shape = region && (region.shape || (region.elongation !== undefined ? region : null));
     if (!shape) return { ok: true, reason: null, dist: 0 };
     const no = (reason, dist = 0) => ({ ok: false, reason, dist });
     if (background && background.uniform < CONFIG.minBgUniform) return no('background');
     if (shape.edges >= 2) return no('cropped');
     if (shape.areaFrac < CONFIG.minObjectFrac) return no('small');
     if (shape.colorFit < CONFIG.minColorFit) return no('color');
-    const dist = priors ? classDistance(region.features, priors) : 0;
+    const dist = priors && region.features ? classDistance(region.features, priors) : 0;
     if (dist > CONFIG.maxClassDist) return no('features', dist);
     if (shape.elongation > CONFIG.maxElongation) return no('thin', dist);
     if (shape.edges === 0) {
