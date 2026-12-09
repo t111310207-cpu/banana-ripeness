@@ -86,6 +86,17 @@ main { max-width: 720px; margin: 0 auto; padding: 14px 14px 0; }
   caret-color: transparent; outline: none; -webkit-user-select: text; user-select: text;
 }
 .paste-zone[hidden] { display: none; }
+.paste-hint {
+  position: relative; margin: -2px 0 12px; padding: 10px 14px; border-radius: 12px;
+  background: #2b2417; color: #fff; font-size: .9rem; font-weight: 600; text-align: center;
+  animation: hint-pulse 1.2s ease-in-out infinite;
+}
+.paste-hint::before {
+  content: ""; position: absolute; top: -7px; right: 16%; border: 7px solid transparent;
+  border-top: 0; border-bottom-color: #2b2417;
+}
+.paste-hint[hidden] { display: none; }
+@keyframes hint-pulse { 50% { transform: scale(1.03); } }
 .paste-zone:focus { border-color: var(--accent); background: #fff6cc; }
 
 .model-switch { display: flex; align-items: center; gap: 10px; margin-bottom: 14px; font-size: .85rem; }

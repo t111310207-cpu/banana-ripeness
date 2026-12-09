@@ -549,10 +549,17 @@
       document.querySelector('.tabbar [data-view=view-detect]').click();
       handlePhoto(file);
     };
+    // iPhone / iPad：讀取剪貼簿時 iOS 會跳出一個很小的「貼上」氣泡，必須再點一下；
+    // 網頁無法放大或略過它，所以在按鈕下方顯示醒目提示
+    const isIOS = /iP(hone|ad|od)/.test(navigator.userAgent) ||
+      (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    const pasteHint = $('#paste-hint');
     $('#btn-paste').addEventListener('click', async () => {
       if (navigator.clipboard && navigator.clipboard.read) {
+        if (isIOS) pasteHint.hidden = false;
         try {
           const items = await navigator.clipboard.read();
+          pasteHint.hidden = true;
           for (const item of items) {
             const type = item.types.find((ty) => ty.startsWith('image/'));
             if (type) {
@@ -563,7 +570,8 @@
           }
           toast(t('paste.noImage'));
           return;
-        } catch { /* 權限被拒或瀏覽器不支援 → 改用貼上框 */ }
+        } catch { /* 權限被拒、錯過 iOS 的「貼上」氣泡或瀏覽器不支援 → 改用貼上框 */ }
+        pasteHint.hidden = true;
       }
       pasteZone.hidden = false;
       pasteZone.focus();
