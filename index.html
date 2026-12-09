@@ -39,7 +39,14 @@
           <span data-i18n="detect.upload">上傳圖片</span>
           <input id="input-upload" type="file" accept="image/*" hidden>
         </label>
+        <button type="button" id="btn-paste" class="btn btn-secondary big">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4V3h6v1M9 2.5h6v3H9z"/><path d="M9 11h6M9 15h4"/></svg>
+          <span data-i18n="detect.paste">貼上圖片</span>
+        </button>
       </div>
+
+      <div id="paste-zone" class="card paste-zone" contenteditable="true" spellcheck="false" hidden
+           data-i18n="paste.zone" data-i18n-attr="aria-label:detect.paste"></div>
 
       <div class="model-switch" role="radiogroup" data-i18n-attr="aria-label:detect.classifier">
         <span class="muted" data-i18n="detect.classifier">分類器</span>
@@ -59,6 +66,7 @@
           <li data-i18n-html="detect.tip1">使用<b>白色或素色背景</b>，香蕉不要碰到照片邊緣</li>
           <li data-i18n="detect.tip2">室內均勻光線，避免強烈陰影與反光</li>
           <li data-i18n="detect.tip3">同一張照片可放多根香蕉，會分別辨識</li>
+          <li data-i18n="detect.tip4">電腦上也可以直接按 Ctrl+V（Mac：⌘V）貼上剪貼簿的圖片</li>
         </ol>
       </div>
 

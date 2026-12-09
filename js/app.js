@@ -539,6 +539,53 @@
       $(id).addEventListener('change', (e) => { handlePhoto(e.target.files[0]); e.target.value = ''; });
     }
 
+    // ---- 貼上剪貼簿的圖片 ----
+    // 1) 按鈕：用 Clipboard API 直接讀取（需 HTTPS，瀏覽器可能會詢問權限）
+    // 2) 讀不到時顯示一個可長按「貼上」的框；3) 任何頁面按 Ctrl+V / ⌘V 也可以
+    const pasteZone = $('#paste-zone');
+    const pasteImage = (file) => {
+      pasteZone.hidden = true;
+      pasteZone.blur();
+      document.querySelector('.tabbar [data-view=view-detect]').click();
+      handlePhoto(file);
+    };
+    $('#btn-paste').addEventListener('click', async () => {
+      if (navigator.clipboard && navigator.clipboard.read) {
+        try {
+          const items = await navigator.clipboard.read();
+          for (const item of items) {
+            const type = item.types.find((ty) => ty.startsWith('image/'));
+            if (type) {
+              const blob = await item.getType(type);
+              pasteImage(new File([blob], 'pasted-image', { type }));
+              return;
+            }
+          }
+          toast(t('paste.noImage'));
+          return;
+        } catch { /* 權限被拒或瀏覽器不支援 → 改用貼上框 */ }
+      }
+      pasteZone.hidden = false;
+      pasteZone.focus();
+      pasteZone.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    });
+    document.addEventListener('paste', (e) => {
+      const files = [...((e.clipboardData && e.clipboardData.items) || [])]
+        .filter((it) => it.kind === 'file' && it.type.startsWith('image/'))
+        .map((it) => it.getAsFile())
+        .filter(Boolean);
+      const inZone = e.target instanceof Node && pasteZone.contains(e.target);
+      if (!files.length) {
+        if (inZone) { e.preventDefault(); toast(t('paste.noImage')); }
+        return;
+      }
+      e.preventDefault();
+      pasteImage(files[0]);
+    });
+    // 貼上框只接受貼上，不讓使用者打字或拖入內容
+    pasteZone.addEventListener('beforeinput', (e) => { if (e.inputType !== 'insertFromPaste') e.preventDefault(); });
+    pasteZone.addEventListener('drop', (e) => e.preventDefault());
+
     document.querySelectorAll('#model-seg button').forEach((b) => {
       b.classList.toggle('on', b.dataset.model === settings.model);
       b.addEventListener('click', () => {

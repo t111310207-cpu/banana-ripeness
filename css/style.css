@@ -76,10 +76,17 @@ main { max-width: 720px; margin: 0 auto; padding: 14px 14px 0; }
 .btn-primary { background: var(--accent); color: var(--accent-ink); }
 .btn-secondary { background: #fff; border-color: var(--line); color: var(--ink); }
 .btn-danger { background: #fff; border-color: #f0c9c1; color: var(--danger); }
-.btn.big { min-height: 64px; font-size: 1.05rem; border-radius: 16px; }
+.btn.big { min-height: 72px; font-size: .95rem; border-radius: 16px; flex-direction: column; gap: 4px; padding: 8px 6px; text-align: center; line-height: 1.2; }
 .btn.full { width: 100%; }
 .btn-row { display: flex; flex-wrap: wrap; gap: 8px; }
-.capture-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 12px; }
+.capture-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 12px; }
+.paste-zone {
+  border: 2px dashed #d9c98f; background: #fffbea; color: var(--muted); text-align: center;
+  font-size: .9rem; line-height: 1.6; min-height: 90px; display: flex; align-items: center; justify-content: center;
+  caret-color: transparent; outline: none; -webkit-user-select: text; user-select: text;
+}
+.paste-zone[hidden] { display: none; }
+.paste-zone:focus { border-color: var(--accent); background: #fff6cc; }
 
 .model-switch { display: flex; align-items: center; gap: 10px; margin-bottom: 14px; font-size: .85rem; }
 .seg { display: flex; flex: 1; background: #f1ead6; border-radius: 10px; padding: 3px; }
