@@ -85,11 +85,12 @@
         <label class="field">
           <span data-i18n="data.useFor">訓練時使用</span>
           <select id="source-select">
-            <option value="auto" data-i18n="data.opt.auto">自動（每類都有 ≥ 5 筆我的資料時就不用內建預設）</option>
+            <option value="auto" data-i18n="data.opt.auto">自動</option>
             <option value="mixed" data-i18n="data.opt.mixed">內建預設 + 我的資料</option>
             <option value="mine" data-i18n="data.opt.mine">只用我的資料</option>
             <option value="builtin" data-i18n="data.opt.builtin">只用內建預設</option>
           </select>
+          <span class="muted small hint" data-i18n="data.autoHint">自動：每類都有 ≥ 5 筆我的資料時，就不再使用內建預設。</span>
         </label>
         <p id="source-note" class="muted small"></p>
       </div>
