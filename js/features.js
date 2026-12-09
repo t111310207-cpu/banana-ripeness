@@ -17,11 +17,18 @@
     coloredBgSat: 0.25,     // 背景飽和度高於此值時視為彩色背景
     coloredBgDist: 70,      // 彩色背景時只用 RGB 距離判斷
     morphRadius: 2,         // 開/閉運算次數（3x3）
+    // --- 以背景做白平衡（背景非彩色時） ---
+    whiteBalance: true,
+    wbTarget: 240,          // 把背景各通道拉到 240
+    wbMinGain: 0.8,
+    wbMaxGain: 2.5,
     // --- 褐斑（暗色像素）判斷 ---
-    spotV: 0.42,            // V 低於此值 → 暗斑
-    spotBrownHue: 38,       // 或：色相 < 38° 且
-    spotBrownV: 0.58,       //     V < 0.58 且
-    spotBrownS: 0.30,       //     S > 0.30 的褐色像素
+    // 褐斑必須「偏褐色」：香蕉側面背光的陰影雖然暗，但色相和果皮一樣（黃綠），不算褐斑
+    spotHue: 40,            // 色相 < 40°（或 > 330°）的褐色系像素，且
+    spotV: 0.42,            //   V < 0.42（深褐），或
+    spotBrownV: 0.58,       //   V < 0.58 且
+    spotBrownS: 0.30,       //   S > 0.30（中褐）
+    spotBlackV: 0.15,       // 幾乎全黑的像素不論色相都算
     // --- 區域篩選 ---
     minRegionFrac: 0.004,   // 區域面積至少佔整張圖 0.4%
     minRegionRel: 0.15,     // 且至少為最大區域的 15%
@@ -133,8 +140,9 @@
   }
 
   function isSpot(h, s, v) {
-    return v < CONFIG.spotV ||
-      (h < CONFIG.spotBrownHue && v < CONFIG.spotBrownV && s > CONFIG.spotBrownS);
+    if (v < CONFIG.spotBlackV) return true;
+    const brownish = h < CONFIG.spotHue || h > 330;
+    return brownish && (v < CONFIG.spotV || (v < CONFIG.spotBrownV && s > CONFIG.spotBrownS));
   }
 
   /**
@@ -186,7 +194,19 @@
     keep.sort((a, b) => sizes[b] - sizes[a]);
     keep.length = Math.min(keep.length, CONFIG.maxRegions);
 
-    // 5) 每個區域的特徵
+    // 5) 以白色背景做白平衡 + 曝光校正：把背景色拉回白色，再重新計算 HSV。
+    //    室內光偏暗或偏色時，果皮的 H/V 與褐斑判斷才不會跟著飄。
+    let gain = [1, 1, 1];
+    if (CONFIG.whiteBalance && !colored) {
+      gain = [bg.r, bg.g, bg.b].map((c) => Math.min(CONFIG.wbMaxGain, Math.max(CONFIG.wbMinGain, CONFIG.wbTarget / Math.max(1, c))));
+      for (let i = 0; i < n; i++) {
+        const hsv = rgbToHsv(Math.min(255, data[4 * i] * gain[0]), Math.min(255, data[4 * i + 1] * gain[1]), Math.min(255, data[4 * i + 2] * gain[2]));
+        H[i] = hsv[0]; S[i] = hsv[1]; V[i] = hsv[2];
+      }
+    }
+    bg.gain = gain;
+
+    // 6) 每個區域的特徵
     const idx = new Map(keep.map((l, k) => [l, k]));
     const acc = keep.map(() => ({ cos: 0, sin: 0, s: 0, v: 0, spot: 0, n: 0, sx: 0, sy: 0,
       hist: new Array(16).fill(0), x0: w, y0: h, x1: 0, y1: 0 }));

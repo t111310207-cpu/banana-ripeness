@@ -1,5 +1,5 @@
 // 離線快取：第一次開啟後，沒有網路也能辨識
-const CACHE = 'banana-ripeness-v1';
+const CACHE = 'banana-ripeness-v2';
 const FILES = [
   './', './index.html', './manifest.json', './css/style.css',
   './js/features.js', './js/classifiers.js', './js/app.js',
