@@ -1,0 +1,232 @@
+/*
+ * 特徵擷取：手機照片 → 去背 → RGB 轉 HSV → 每根香蕉區域的特徵
+ *   features = [平均色相 H(度), 平均飽和度 S, 平均明度 V, 褐斑比例]
+ * 另外計算 16-bin 色相直方圖（提案中的 peel colour 描述，僅供顯示）。
+ *
+ * 只依賴 {data, width, height} 形式的 ImageData，可在瀏覽器或 Node 測試。
+ */
+(function (global) {
+  'use strict';
+
+  const CONFIG = {
+    analysisMaxSide: 320,   // 分析時把照片縮到最長邊 320 px
+    // --- 背景門檻（以邊框像素估計背景色） ---
+    bgSatMargin: 0.18,      // 飽和度比背景高出這麼多 → 前景
+    bgMinDist: 35,          // 且 RGB 距離至少這麼大
+    darkRatio: 0.45,        // 明度低於背景明度 × 此值 → 前景（黑/褐色果皮）
+    coloredBgSat: 0.25,     // 背景飽和度高於此值時視為彩色背景
+    coloredBgDist: 70,      // 彩色背景時只用 RGB 距離判斷
+    morphRadius: 2,         // 開/閉運算次數（3x3）
+    // --- 褐斑（暗色像素）判斷 ---
+    spotV: 0.42,            // V 低於此值 → 暗斑
+    spotBrownHue: 38,       // 或：色相 < 38° 且
+    spotBrownV: 0.58,       //     V < 0.58 且
+    spotBrownS: 0.30,       //     S > 0.30 的褐色像素
+    // --- 區域篩選 ---
+    minRegionFrac: 0.004,   // 區域面積至少佔整張圖 0.4%
+    minRegionRel: 0.15,     // 且至少為最大區域的 15%
+    maxRegions: 6,
+  };
+
+  function rgbToHsv(r, g, b) {
+    r /= 255; g /= 255; b /= 255;
+    const max = Math.max(r, g, b), min = Math.min(r, g, b), d = max - min;
+    let h = 0;
+    if (d > 1e-6) {
+      if (max === r) h = ((g - b) / d) % 6;
+      else if (max === g) h = (b - r) / d + 2;
+      else h = (r - g) / d + 4;
+      h *= 60;
+      if (h < 0) h += 360;
+    }
+    return [h, max === 0 ? 0 : d / max, max];
+  }
+
+  function median(arr) {
+    const a = Float64Array.from(arr).sort();
+    return a.length ? a[a.length >> 1] : 0;
+  }
+
+  // 3x3 侵蝕 / 膨脹（圖外視為 0）
+  function erode(m, w, h) {
+    const out = new Uint8Array(m.length);
+    for (let y = 1; y < h - 1; y++) {
+      for (let x = 1; x < w - 1; x++) {
+        const i = y * w + x;
+        if (!m[i]) continue;
+        if (m[i - 1] && m[i + 1] && m[i - w] && m[i + w] &&
+            m[i - w - 1] && m[i - w + 1] && m[i + w - 1] && m[i + w + 1]) out[i] = 1;
+      }
+    }
+    return out;
+  }
+
+  function dilate(m, w, h) {
+    const out = new Uint8Array(m.length);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const i = y * w + x;
+        if (!m[i]) continue;
+        for (let dy = -1; dy <= 1; dy++) {
+          const yy = y + dy;
+          if (yy < 0 || yy >= h) continue;
+          for (let dx = -1; dx <= 1; dx++) {
+            const xx = x + dx;
+            if (xx < 0 || xx >= w) continue;
+            out[yy * w + xx] = 1;
+          }
+        }
+      }
+    }
+    return out;
+  }
+
+  function repeat(fn, m, w, h, k) {
+    for (let i = 0; i < k; i++) m = fn(m, w, h);
+    return m;
+  }
+
+  // 從邊框往內淹沒背景，淹不到的洞（香蕉內的褐斑、反光）補成前景
+  function fillHoles(m, w, h) {
+    const reach = new Uint8Array(m.length);
+    const stack = [];
+    const seed = (i) => { if (!m[i] && !reach[i]) { reach[i] = 1; stack.push(i); } };
+    for (let x = 0; x < w; x++) { seed(x); seed((h - 1) * w + x); }
+    for (let y = 0; y < h; y++) { seed(y * w); seed(y * w + w - 1); }
+    while (stack.length) {
+      const i = stack.pop();
+      const x = i % w, y = (i - x) / w;
+      if (x > 0) seed(i - 1);
+      if (x < w - 1) seed(i + 1);
+      if (y > 0) seed(i - w);
+      if (y < h - 1) seed(i + w);
+    }
+    const out = new Uint8Array(m.length);
+    for (let i = 0; i < m.length; i++) out[i] = reach[i] ? 0 : 1;
+    return out;
+  }
+
+  // 4-連通標記
+  function labelComponents(m, w, h) {
+    const labels = new Int32Array(m.length);
+    const sizes = [0];
+    let next = 0;
+    const stack = [];
+    for (let s = 0; s < m.length; s++) {
+      if (!m[s] || labels[s]) continue;
+      next++;
+      let size = 0;
+      labels[s] = next;
+      stack.push(s);
+      while (stack.length) {
+        const i = stack.pop();
+        size++;
+        const x = i % w, y = (i - x) / w;
+        const nb = [x > 0 ? i - 1 : -1, x < w - 1 ? i + 1 : -1, y > 0 ? i - w : -1, y < h - 1 ? i + w : -1];
+        for (const j of nb) {
+          if (j >= 0 && m[j] && !labels[j]) { labels[j] = next; stack.push(j); }
+        }
+      }
+      sizes.push(size);
+    }
+    return { labels, sizes };
+  }
+
+  function isSpot(h, s, v) {
+    return v < CONFIG.spotV ||
+      (h < CONFIG.spotBrownHue && v < CONFIG.spotBrownV && s > CONFIG.spotBrownS);
+  }
+
+  /**
+   * 分析一張 ImageData。
+   * 回傳 { width, height, labels, spotMask, background, regions:[{ id, label, area,
+   *        features:[H,S,V,spot], hist16, bbox:{x0,y0,x1,y1}, cx, cy }] }
+   */
+  function analyze(img) {
+    const { data, width: w, height: h } = img;
+    const n = w * h;
+    const H = new Float32Array(n), S = new Float32Array(n), V = new Float32Array(n);
+    for (let i = 0; i < n; i++) {
+      const hsv = rgbToHsv(data[4 * i], data[4 * i + 1], data[4 * i + 2]);
+      H[i] = hsv[0]; S[i] = hsv[1]; V[i] = hsv[2];
+    }
+
+    // 1) 以邊框（外圈 2px）中位數估計背景色
+    const br = [], bgc = [], bb = [], bs = [], bv = [];
+    const addB = (i) => { br.push(data[4 * i]); bgc.push(data[4 * i + 1]); bb.push(data[4 * i + 2]); bs.push(S[i]); bv.push(V[i]); };
+    for (let k = 0; k < 2; k++) {
+      for (let x = 0; x < w; x++) { addB(k * w + x); addB((h - 1 - k) * w + x); }
+      for (let y = 0; y < h; y++) { addB(y * w + k); addB(y * w + w - 1 - k); }
+    }
+    const bg = { r: median(br), g: median(bgc), b: median(bb), s: median(bs), v: median(bv) };
+    const colored = bg.s > CONFIG.coloredBgSat;
+
+    // 2) 背景門檻 → 前景遮罩
+    let fg = new Uint8Array(n);
+    for (let i = 0; i < n; i++) {
+      const dr = data[4 * i] - bg.r, dg = data[4 * i + 1] - bg.g, db = data[4 * i + 2] - bg.b;
+      const dist = Math.sqrt(dr * dr + dg * dg + db * db);
+      if (colored) fg[i] = dist > CONFIG.coloredBgDist ? 1 : 0;
+      else fg[i] = ((S[i] - bg.s > CONFIG.bgSatMargin && dist > CONFIG.bgMinDist) ||
+                    V[i] < bg.v * CONFIG.darkRatio) ? 1 : 0;
+    }
+
+    // 3) 形態學：開運算去雜點、閉運算補縫、補洞
+    const r = CONFIG.morphRadius;
+    fg = repeat(dilate, repeat(erode, fg, w, h, r), w, h, r);
+    fg = repeat(erode, repeat(dilate, fg, w, h, r), w, h, r);
+    fg = fillHoles(fg, w, h);
+
+    // 4) 連通區域 → 每根香蕉（或一串）一個區域
+    const { labels, sizes } = labelComponents(fg, w, h);
+    const largest = Math.max(0, ...sizes.slice(1));
+    const minArea = Math.max(n * CONFIG.minRegionFrac, largest * CONFIG.minRegionRel);
+    const keep = [];
+    for (let l = 1; l < sizes.length; l++) if (sizes[l] >= minArea) keep.push(l);
+    keep.sort((a, b) => sizes[b] - sizes[a]);
+    keep.length = Math.min(keep.length, CONFIG.maxRegions);
+
+    // 5) 每個區域的特徵
+    const idx = new Map(keep.map((l, k) => [l, k]));
+    const acc = keep.map(() => ({ cos: 0, sin: 0, s: 0, v: 0, spot: 0, n: 0, sx: 0, sy: 0,
+      hist: new Array(16).fill(0), x0: w, y0: h, x1: 0, y1: 0 }));
+    const spotMask = new Uint8Array(n);
+    for (let i = 0; i < n; i++) {
+      const k = idx.get(labels[i]);
+      if (k === undefined) continue;
+      const a = acc[k];
+      const rad = H[i] * Math.PI / 180;
+      a.cos += Math.cos(rad); a.sin += Math.sin(rad);
+      a.s += S[i]; a.v += V[i]; a.n++;
+      a.hist[Math.min(15, Math.floor(H[i] / 22.5))]++;
+      if (isSpot(H[i], S[i], V[i])) { a.spot++; spotMask[i] = 1; }
+      const x = i % w, y = (i - x) / w;
+      a.sx += x; a.sy += y;
+      if (x < a.x0) a.x0 = x; if (x > a.x1) a.x1 = x;
+      if (y < a.y0) a.y0 = y; if (y > a.y1) a.y1 = y;
+    }
+
+    const regions = keep.map((l, k) => {
+      const a = acc[k];
+      let meanH = Math.atan2(a.sin, a.cos) * 180 / Math.PI;
+      if (meanH < 0) meanH += 360;
+      if (meanH > 300) meanH -= 360;   // 偏紅的色相以負值表示，避免 359° 與 1° 相距很遠
+      return {
+        id: k + 1,
+        label: l,
+        area: a.n,
+        features: [meanH, a.s / a.n, a.v / a.n, a.spot / a.n],
+        hist16: a.hist.map((c) => c / a.n),
+        bbox: { x0: a.x0, y0: a.y0, x1: a.x1, y1: a.y1 },
+        cx: a.sx / a.n,
+        cy: a.sy / a.n,
+      };
+    });
+
+    return { width: w, height: h, labels, spotMask, background: bg, regions };
+  }
+
+  const api = { CONFIG, rgbToHsv, analyze };
+  global.BananaFeatures = api;
+  if (typeof module !== 'undefined' && module.exports) module.exports = api;
+})(typeof window !== 'undefined' ? window : globalThis);

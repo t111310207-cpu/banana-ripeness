@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>香蕉熟度辨識</title>
+  <meta name="theme-color" content="#f6c935">
+  <meta name="description" content="用手機照片判斷香蕉熟度：未熟、成熟、過熟、腐爛">
+  <link rel="manifest" href="manifest.json">
+  <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icons/icon-192.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="香蕉熟度">
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <img src="icons/icon.svg" alt="" width="32" height="32">
+      <div>
+        <h1>香蕉熟度辨識</h1>
+        <p>HSV 色彩 + 褐斑比例 · Bayes / k-NN / 決策樹</p>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <!-- ================= 辨識 ================= -->
+    <section id="view-detect" class="view active" aria-label="辨識">
+      <div class="capture-row">
+        <label class="btn btn-primary big">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4h6l1.5 2H20a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h3.5z"/><circle cx="12" cy="12.5" r="3.6"/></svg>
+          拍照
+          <input id="input-camera" type="file" accept="image/*" capture="environment" hidden>
+        </label>
+        <label class="btn btn-secondary big">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9.5" r="1.8"/><path d="M21 16l-5-5-9 9"/></svg>
+          上傳圖片
+          <input id="input-upload" type="file" accept="image/*" hidden>
+        </label>
+      </div>
+
+      <div class="model-switch" role="radiogroup" aria-label="分類器">
+        <span class="muted">分類器</span>
+        <div class="seg" id="model-seg">
+          <button data-model="bayes" class="on">Gaussian Bayes</button>
+          <button data-model="knn">k-NN</button>
+          <button data-model="tree">決策樹</button>
+        </div>
+      </div>
+
+      <div id="detect-empty" class="card empty">
+        <div class="empty-art" aria-hidden="true">
+          <span style="--c:#7aa83a"></span><span style="--c:#f2c81b"></span><span style="--c:#c98a2b"></span><span style="--c:#4a3426"></span>
+        </div>
+        <h2>拍一張香蕉的照片</h2>
+        <ol class="tips">
+          <li>使用<b>白色或素色背景</b>，香蕉不要碰到照片邊緣</li>
+          <li>室內均勻光線，避免強烈陰影與反光</li>
+          <li>同一張照片可放多根香蕉，會分別辨識</li>
+        </ol>
+      </div>
+
+      <div id="detect-result" hidden>
+        <div class="card photo-card">
+          <canvas id="photo-canvas"></canvas>
+          <div class="photo-tools">
+            <label class="toggle"><input type="checkbox" id="toggle-overlay" checked> 顯示遮罩與褐斑</label>
+            <span id="photo-meta" class="muted"></span>
+          </div>
+        </div>
+        <p id="model-note" class="muted small center"></p>
+        <div id="region-list"></div>
+      </div>
+      <div id="detect-error" class="card error" hidden></div>
+    </section>
+
+    <!-- ================= 訓練資料 ================= -->
+    <section id="view-data" class="view" aria-label="訓練資料">
+      <div class="card">
+        <h2>訓練資料</h2>
+        <p class="muted small">計畫每類 20–30 張照片。資料只存在這支手機的瀏覽器裡，可匯出備份。</p>
+        <div id="class-counts" class="counts"></div>
+        <label class="field">
+          <span>訓練時使用</span>
+          <select id="source-select">
+            <option value="auto">自動（每類都有 ≥ 5 筆自拍資料時只用自拍）</option>
+            <option value="mixed">內建預設 + 我的資料</option>
+            <option value="mine">只用我的資料</option>
+            <option value="builtin">只用內建預設</option>
+          </select>
+        </label>
+        <p id="source-note" class="muted small"></p>
+      </div>
+
+      <div class="card">
+        <h2>批次加入照片</h2>
+        <p class="muted small">先選類別，再一次選多張同一熟度的照片。每張照片中的每根香蕉都會成為一筆資料。</p>
+        <div class="chips" id="batch-class"></div>
+        <label class="btn btn-secondary full">
+          選擇照片…
+          <input id="input-batch" type="file" accept="image/*" multiple hidden>
+        </label>
+        <p id="batch-status" class="muted small"></p>
+      </div>
+
+      <div class="card">
+        <div class="row-between">
+          <h2>我的資料</h2>
+          <select id="filter-class" aria-label="篩選類別">
+            <option value="all">全部</option>
+          </select>
+        </div>
+        <div id="sample-grid" class="grid"></div>
+        <p id="sample-empty" class="muted small center">還沒有資料。到「辨識」頁拍照後，點選正確的類別即可加入。</p>
+      </div>
+
+      <div class="card">
+        <h2>備份</h2>
+        <div class="btn-row">
+          <button class="btn btn-secondary" id="btn-export">匯出 JSON</button>
+          <label class="btn btn-secondary">匯入 JSON<input id="input-import" type="file" accept="application/json,.json" hidden></label>
+          <button class="btn btn-danger" id="btn-clear">清除全部</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================= 評估 ================= -->
+    <section id="view-eval" class="view" aria-label="評估">
+      <div class="card">
+        <h2>5-fold 交叉驗證</h2>
+        <p class="muted small">每個 fold 只用訓練 folds 估計標準化與模型參數；若拍攝日期 ≥ 5 天，同一天的照片會放在同一個 fold。</p>
+        <button class="btn btn-primary full" id="btn-eval">執行評估</button>
+        <div id="eval-out" hidden>
+          <table class="acc-table">
+            <thead><tr><th>分類器</th><th>色彩 (H,S,V)</th><th>色彩 + 褐斑</th></tr></thead>
+            <tbody id="acc-body"></tbody>
+          </table>
+          <p id="eval-meta" class="muted small"></p>
+          <div class="row-between">
+            <h3>混淆矩陣</h3>
+            <select id="cm-model">
+              <option value="bayes">Gaussian Bayes</option>
+              <option value="knn">k-NN</option>
+              <option value="tree">決策樹</option>
+            </select>
+          </div>
+          <div id="cm-wrap"></div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>PCA 2-D 投影</h2>
+        <p class="muted small">標準化後的四個特徵投影到前兩個主成分，檢查哪些類別重疊。</p>
+        <canvas id="pca-canvas" width="640" height="440"></canvas>
+        <div class="legend" id="pca-legend"></div>
+      </div>
+
+      <div class="card">
+        <h2>決策樹規則</h2>
+        <pre id="tree-rules" class="rules"></pre>
+      </div>
+
+      <div class="card">
+        <h2>Gaussian Bayes 各類參數（MLE）</h2>
+        <div id="bayes-params"></div>
+      </div>
+    </section>
+  </main>
+
+  <nav class="tabbar" aria-label="主選單">
+    <button data-view="view-detect" class="on">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3"/><circle cx="12" cy="12" r="3.5"/></svg>
+      辨識
+    </button>
+    <button data-view="view-data">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="7" height="7" rx="1"/><rect x="13" y="4" width="7" height="7" rx="1"/><rect x="4" y="13" width="7" height="7" rx="1"/><rect x="13" y="13" width="7" height="7" rx="1"/></svg>
+      訓練資料
+    </button>
+    <button data-view="view-eval">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>
+      評估
+    </button>
+  </nav>
+
+  <div id="toast" role="status" aria-live="polite"></div>
+
+  <script src="js/features.js"></script>
+  <script src="js/classifiers.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
