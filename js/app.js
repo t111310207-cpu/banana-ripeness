@@ -253,7 +253,7 @@
     for (const reg of a.regions) {
       const res = classify(reg.features);
       res.cls = res[settings.model].cls;
-      res.check = F.bananaCheck(reg.shape);
+      res.check = F.bananaCheck(reg, a.background, ML.DEFAULT_PRIORS);
       res.reject = !res.check.ok && !current.forced[reg.id];
       current.results[reg.id] = res;
     }
@@ -288,6 +288,7 @@
         <div class="feat"><div class="v">${sh.elongation.toFixed(2)}</div><div class="k">${t('shape.elongation')}</div></div>
         <div class="feat"><div class="v">${sh.solidity.toFixed(2)}</div><div class="k">${t('shape.solidity')}</div></div>
         <div class="feat"><div class="v">${pct(sh.colorFit)}</div><div class="k">${t('shape.colorFit')}</div></div>
+        <div class="feat"><div class="v">${F.classDistance(reg.features, ML.DEFAULT_PRIORS).toFixed(1)}</div><div class="k">${t('shape.dist')}</div></div>
       </div>
       <p class="small">${t('detect.rejectNote')}</p>`;
     const b = el('button', { className: 'btn btn-secondary full', type: 'button' }, t('detect.forceClassify'));

@@ -258,5 +258,4 @@ select {
 /* 不像香蕉的區域 */
 .card.result.reject { --cls: #8a8a8a; background: #f6f6f4; }
 .card.result.reject .region-no { background: #8a8a8a; }
-.card.result.reject .feat-grid { grid-template-columns: repeat(3, 1fr); }
 .card.result.reject .advice { color: var(--ink); }

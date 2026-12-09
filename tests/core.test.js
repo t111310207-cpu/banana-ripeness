@@ -100,20 +100,28 @@ console.log('PCA explained', pca.explained.map((v) => v.toFixed(3)));
     return { data, width: W, height: H };
   };
   // 彎曲的香蕉：圓環的一段（內外半徑之間、上方 120°）
-  const arc = (x, y) => { const dx = x - 120, dy = y - 200, r = Math.hypot(dx, dy), a = Math.atan2(-dy, dx);
-    return r > 140 && r < 172 && a > Math.PI / 6 && a < Math.PI * 5 / 6; };
-  const check = (img) => { const r = F.analyze(img); assert.strictEqual(r.regions.length, 1); return F.bananaCheck(r.regions[0].shape); };
+  const arc = (x, y) => { const dx = x - 120, dy = y - 190, r = Math.hypot(dx, dy), a = Math.atan2(-dy, dx);
+    return r > 110 && r < 135 && a > Math.PI * 2 / 9 && a < Math.PI * 7 / 9; };
+  const check = (img) => { const r = F.analyze(img); assert.strictEqual(r.regions.length, 1); const c = F.bananaCheck(r.regions[0], r.background, ML.DEFAULT_PRIORS); delete c.dist; return c; };
   assert.deepStrictEqual(check(paint(arc, [235, 200, 50])), { ok: true, reason: null }, '彎曲的黃色香蕉應通過');
   assert.deepStrictEqual(check(paint(arc, [80, 55, 30])), { ok: true, reason: null }, '彎曲的腐爛香蕉應通過');
   const disc = (x, y) => Math.hypot(x - 120, y - 90) < 50;
-  assert.strictEqual(check(paint(disc, [238, 140, 30])).reason, 'round', '柳丁應判為圓形');
+  assert.strictEqual(check(paint(disc, [240, 215, 40])).reason, 'round', '黃色圓形（檸檬）應判為圓形');
+  assert.strictEqual(check(paint(disc, [238, 140, 30])).ok, false, '柳丁不應判定');
   assert.strictEqual(check(paint(arc, [40, 80, 170])).reason, 'color', '藍色物體應判為顏色不符');
   const bar = (x, y) => x > 30 && x < 210 && y > 75 && y < 110;
   assert.strictEqual(check(paint(bar, [60, 110, 40])).reason, 'straight', '筆直長條應被擋下');
   const pen = (x, y) => x > 10 && x < 230 && y > 88 && y < 94;
   assert.strictEqual(check(paint(pen, [235, 190, 20])).reason, 'thin', '筆應判為太細長');
-  // 碰到邊緣（特寫）時不檢查形狀
+  // 被照片邊緣切到、太小、背景太雜
   const big = (x, y) => Math.hypot(x - 120, y - 90) < 120;
-  assert.strictEqual(check(paint(big, [235, 200, 50])).ok, true, '碰到邊緣的區域只檢查顏色');
+  assert.strictEqual(check(paint(big, [235, 200, 50])).reason, 'cropped', '碰到兩個以上邊緣應判為被切到');
+  const tiny = (x, y) => Math.hypot(x - 120, y - 90) < 11;   // 約佔 0.9%：會被找到，但小於 1.5%
+  assert.strictEqual(check(paint(tiny, [235, 200, 50])).reason, 'small', '太小的區域不判定');
+  const busy = paint(arc, [235, 200, 50]);
+  const PAL = [[30, 90, 200], [240, 240, 240], [40, 150, 60], [200, 60, 60]];   // 邊框四種顏色交錯，像風景照
+  for (let x = 0; x < W; x++) for (const y of [0, 1, H - 2, H - 1]) { const i = 4 * (y * W + x); busy.data.set(PAL[Math.floor(x / 8) % 4], i); }
+  for (let y = 0; y < H; y++) for (const x of [0, 1, W - 2, W - 1]) { const i = 4 * (y * W + x); busy.data.set(PAL[Math.floor(y / 8) % 4], i); }
+  assert.strictEqual(F.bananaCheck(F.analyze(busy).regions[0] || { shape: { edges: 0 } }, F.analyze(busy).background, ML.DEFAULT_PRIORS).reason, 'background', '背景太雜應拒絕');
 }
 console.log('全部測試通過');

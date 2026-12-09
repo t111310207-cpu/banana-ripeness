@@ -44,6 +44,9 @@
     straightElongation: 2.5, // 長寬比 > 此值且
     straightSolidity: 0.98, //   實心度 > 此值 → 筆直的長條（小黃瓜、棒子）；公開資料 621 根完整香蕉中 0 根
     maxElongation: 12,      // 長寬比 > 此值 → 太細長
+    minBgUniform: 0.45,     // 邊框像素中與背景色相近（RGB 距離 < 40）的比例至少要這麼多（風景照多在 0.4 以下）
+    minObjectFrac: 0.015,   // 區域至少佔整張圖 1.5% 才判定
+    maxClassDist: 4.5,      // 與最近熟度類別的標準化距離上限
   };
 
   function rgbToHsv(r, g, b) {
@@ -196,27 +199,55 @@
       elongation: Math.sqrt(l1 / l2),
       solidity: hull > 0 ? Math.min(1, n / hull) : 1,
       colorFit: a.color / n,
+      areaFrac: n / (w * h),
       // 碰到幾個影像邊緣：香蕉被裁切時，看到的形狀不完整
       edges: (a.x0 <= 3) + (a.y0 <= 3) + (a.x1 >= w - 4) + (a.y1 >= h - 4),   // 形態學會讓邊緣內縮幾 px
     };
   }
 
   /**
-   * 判斷區域是否像香蕉。回傳 { ok, reason }，reason：'color' | 'round' | 'thin' | 'straight'
-   *  - 顏色：符合香蕉顏色的像素太少（例如紅蘋果、藍色杯子）
-   *  - 圓而實心：長寬比小又幾乎沒有凹陷（例如柳丁、檸檬、卡片）
-   *  - 太細長：遠比香蕉細長（例如筆、筷子）
-   *  - 筆直實心：長條但完全沒有彎曲（例如小黃瓜）
-   *  區域碰到影像邊緣（被裁切、特寫）時形狀不完整，只檢查顏色。
+   * 與最接近的熟度類別的距離：各特徵以該類標準差標準化後的歐氏距離（對角 Mahalanobis）。
+   * 四個特徵都落在某一類附近才算像香蕉；離所有類別都很遠（例如藍天、膚色、草地）就拒絕判定。
    */
-  function bananaCheck(shape) {
-    if (!shape) return { ok: true, reason: null };
-    if (shape.colorFit < CONFIG.minColorFit) return { ok: false, reason: 'color' };
-    if (shape.edges > 0) return { ok: true, reason: null };
-    if (shape.elongation > CONFIG.maxElongation) return { ok: false, reason: 'thin' };
-    if (shape.elongation < CONFIG.roundElongation && shape.solidity > CONFIG.roundSolidity) return { ok: false, reason: 'round' };
-    if (shape.elongation > CONFIG.straightElongation && shape.solidity > CONFIG.straightSolidity) return { ok: false, reason: 'straight' };
-    return { ok: true, reason: null };
+  function classDistance(features, priors) {
+    let best = Infinity;
+    for (const k of Object.keys(priors)) {
+      const { mean, std } = priors[k];
+      let d = 0;
+      for (let j = 0; j < mean.length; j++) { const z = (features[j] - mean[j]) / std[j]; d += z * z; }
+      best = Math.min(best, Math.sqrt(d));
+    }
+    return best;
+  }
+
+  /**
+   * 判斷區域是否像香蕉。回傳 { ok, reason, dist }。依序檢查：
+   *  background 背景太雜（不是白色或素色背景，例如風景照、室內照）
+   *  cropped    區域碰到兩個以上的照片邊緣（物體沒有完整入鏡）
+   *  small      區域太小
+   *  color      符合香蕉顏色（綠、黃、褐、很暗）的像素太少（例如紅蘋果、藍色杯子）
+   *  features   H、S、V、褐斑四個特徵離每個熟度類別都太遠（priors 為各類平均與標準差）
+   *  thin       遠比香蕉細長（例如筆、筷子）
+   *  round      長寬比小又幾乎沒有凹陷（例如柳丁、檸檬、人臉）
+   *  straight   長條但完全沒有彎曲（例如小黃瓜）
+   *  只碰到一個邊緣時形狀可能不完整，略過 round / straight 兩項。
+   */
+  function bananaCheck(region, background, priors) {
+    const shape = region && region.shape;
+    if (!shape) return { ok: true, reason: null, dist: 0 };
+    const no = (reason, dist = 0) => ({ ok: false, reason, dist });
+    if (background && background.uniform < CONFIG.minBgUniform) return no('background');
+    if (shape.edges >= 2) return no('cropped');
+    if (shape.areaFrac < CONFIG.minObjectFrac) return no('small');
+    if (shape.colorFit < CONFIG.minColorFit) return no('color');
+    const dist = priors ? classDistance(region.features, priors) : 0;
+    if (dist > CONFIG.maxClassDist) return no('features', dist);
+    if (shape.elongation > CONFIG.maxElongation) return no('thin', dist);
+    if (shape.edges === 0) {
+      if (shape.elongation < CONFIG.roundElongation && shape.solidity > CONFIG.roundSolidity) return no('round', dist);
+      if (shape.elongation > CONFIG.straightElongation && shape.solidity > CONFIG.straightSolidity) return no('straight', dist);
+    }
+    return { ok: true, reason: null, dist };
   }
 
   /**
@@ -242,6 +273,13 @@
     }
     const bg = { r: median(br), g: median(bgc), b: median(bb), s: median(bs), v: median(bv) };
     const colored = bg.s > CONFIG.coloredBgSat;
+    // 背景是否單純：邊框像素有多少比例接近背景色
+    let near = 0;
+    for (let k = 0; k < br.length; k++) {
+      const dr = br[k] - bg.r, dg = bgc[k] - bg.g, db = bb[k] - bg.b;
+      if (dr * dr + dg * dg + db * db < 1600) near++;
+    }
+    bg.uniform = near / br.length;
 
     // 2) 背景門檻 → 前景遮罩
     let fg = new Uint8Array(n);
@@ -326,7 +364,7 @@
     return { width: w, height: h, labels, spotMask, background: bg, regions };
   }
 
-  const api = { CONFIG, rgbToHsv, analyze, bananaCheck };
+  const api = { CONFIG, rgbToHsv, analyze, bananaCheck, classDistance };
   global.BananaFeatures = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);
